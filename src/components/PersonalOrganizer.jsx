@@ -141,8 +141,11 @@ const PersonalOrganizer = () => {
 
     // Show brief upload indicator
     setSyncStatus('💾 Saving...');
+    // Protect these edits from being overwritten by a download before they upload
+    syncService.markPending();
 
     syncTimeoutRef.current = setTimeout(async () => {
+      syncTimeoutRef.current = null;
       try {
         await syncService.uploadData(userId);
         setSyncStatus('✅ Saved');
@@ -159,7 +162,7 @@ const PersonalOrganizer = () => {
         clearTimeout(syncTimeoutRef.current);
       }
     };
-  }, [categories, wardrobeData, wishlist, brandUrls, wishlistUrls, fitCards, mediaData, groomingData, dailyReflection, weeklyTracker, weightData, supabaseUrl, supabaseAnonKey, userId]);
+  }, [categories, wardrobeData, wishlist, brandUrls, wishlistUrls, itemNotes, fitCards, mediaData, groomingData, dailyReflection, weeklyTracker, weightData, supabaseUrl, supabaseAnonKey, userId]);
 
   // Real-time polling for cross-device sync (check every 10 seconds)
   useEffect(() => {

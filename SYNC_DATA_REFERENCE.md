@@ -13,6 +13,7 @@ All of the following data is automatically synchronized across all your devices:
 - ✅ Brand URLs
 - ✅ Wishlist URLs
 - ✅ Image URLs
+- ✅ Item notes
 
 ### Fit Cards Tab
 - ✅ Saved fit cards (over, top, bottom, shoes, notes)
@@ -61,6 +62,7 @@ All synced data is stored in the `user_data` table with these columns:
 | wardrobe_brand_urls | JSONB | Brand URLs |
 | wardrobe_wishlist_urls | JSONB | Wishlist URLs |
 | wardrobe_image_urls | JSONB | Image URLs |
+| wardrobe_item_notes | JSONB | Item notes |
 | fit_cards | JSONB | Saved fit cards |
 | grooming_data | JSONB | Grooming routines |
 | blueprint_data | JSONB | Blueprint/intentions |

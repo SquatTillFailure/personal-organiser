@@ -14,6 +14,7 @@ import { getSupabase } from './supabaseClient';
  *   wardrobe_brand_urls JSONB,
  *   wardrobe_wishlist_urls JSONB,
  *   wardrobe_image_urls JSONB,
+ *   wardrobe_item_notes JSONB,
  *   fit_cards JSONB,
  *   grooming_data JSONB,
  *   blueprint_data JSONB,
@@ -36,10 +37,58 @@ import { getSupabase } from './supabaseClient';
  * CREATE POLICY "Allow all operations" ON user_data FOR ALL USING (true);
  */
 
+// Maps Supabase column -> localStorage key
+const COLUMN_TO_STORAGE_KEY = {
+  wardrobe_categories: 'wardrobe_categories',
+  wardrobe_data: 'wardrobe_data',
+  wardrobe_wishlist: 'wardrobe_wishlist',
+  wardrobe_brand_urls: 'wardrobe_brand_urls',
+  wardrobe_wishlist_urls: 'wardrobe_wishlist_urls',
+  wardrobe_image_urls: 'wardrobe_image_urls',
+  wardrobe_item_notes: 'wardrobe_item_notes',
+  fit_cards: 'fitCards',
+  grooming_data: 'groomingData',
+  blueprint_data: 'blueprintData',
+  daily_reflection: 'dailyReflection',
+  weekly_tracker: 'weeklyTracker',
+  weight_data: 'weightData',
+  food_data: 'foodData',
+  media_data: 'mediaData',
+  todo_notes: 'todo_notes',
+  network_data: 'networkData',
+};
+
+// Set while local edits haven't reached Supabase yet. Persisted so a reload
+// doesn't let a stale remote copy overwrite unsynced local edits.
+const PENDING_KEY = 'sync_pending';
+
+// PostgREST error when a payload references a column the table doesn't have
+const MISSING_COLUMN_RE = /Could not find the '([^']+)' column/;
+
 class SyncService {
   constructor() {
     this.syncInProgress = false;
     this.lastSyncTime = null;
+    this.missingColumns = new Set();
+  }
+
+  markPending() {
+    localStorage.setItem(PENDING_KEY, '1');
+  }
+
+  hasPendingChanges() {
+    return localStorage.getItem(PENDING_KEY) === '1';
+  }
+
+  clearPending() {
+    localStorage.removeItem(PENDING_KEY);
+  }
+
+  /**
+   * Columns the app expects but the Supabase table lacks (run database_migration.sql to add them)
+   */
+  getMissingColumns() {
+    return [...this.missingColumns];
   }
 
   /**
@@ -116,41 +165,37 @@ class SyncService {
 
     try {
       // Gather all data from localStorage
-      const data = {
-        user_id: userId,
-        wardrobe_categories: JSON.parse(localStorage.getItem('wardrobe_categories') || 'null'),
-        wardrobe_data: JSON.parse(localStorage.getItem('wardrobe_data') || 'null'),
-        wardrobe_wishlist: JSON.parse(localStorage.getItem('wardrobe_wishlist') || 'null'),
-        wardrobe_brand_urls: JSON.parse(localStorage.getItem('wardrobe_brand_urls') || 'null'),
-        wardrobe_wishlist_urls: JSON.parse(localStorage.getItem('wardrobe_wishlist_urls') || 'null'),
-        wardrobe_image_urls: JSON.parse(localStorage.getItem('wardrobe_image_urls') || 'null'),
-        fit_cards: JSON.parse(localStorage.getItem('fitCards') || 'null'),
-        grooming_data: JSON.parse(localStorage.getItem('groomingData') || 'null'),
-        blueprint_data: JSON.parse(localStorage.getItem('blueprintData') || 'null'),
-        daily_reflection: JSON.parse(localStorage.getItem('dailyReflection') || 'null'),
-        weekly_tracker: JSON.parse(localStorage.getItem('weeklyTracker') || 'null'),
-        weight_data: JSON.parse(localStorage.getItem('weightData') || 'null'),
-        food_data: JSON.parse(localStorage.getItem('foodData') || 'null'),
-        media_data: JSON.parse(localStorage.getItem('mediaData') || 'null'),
-        todo_notes: JSON.parse(localStorage.getItem('todo_notes') || 'null'),
-        network_data: JSON.parse(localStorage.getItem('networkData') || 'null'),
-        updated_at: new Date().toISOString()
-      };
-
-      // Upsert data (insert or update if exists)
-      const { error } = await supabase
-        .from('user_data')
-        .upsert(data, { onConflict: 'user_id' });
-
-      if (error) {
-        throw error;
+      const data = { user_id: userId, updated_at: new Date().toISOString() };
+      for (const [column, key] of Object.entries(COLUMN_TO_STORAGE_KEY)) {
+        if (this.missingColumns.has(column)) continue;
+        data[column] = JSON.parse(localStorage.getItem(key) || 'null');
       }
 
+      // Upsert data (insert or update if exists). If the table is missing a
+      // column, drop it and retry so one missing column doesn't block all sync.
+      for (;;) {
+        const { error } = await supabase
+          .from('user_data')
+          .upsert(data, { onConflict: 'user_id' });
+
+        if (!error) break;
+
+        const missing = error.message?.match(MISSING_COLUMN_RE)?.[1];
+        if (!missing || !(missing in data) || missing === 'user_id') {
+          throw error;
+        }
+        console.error(`⚠️ Supabase table is missing column "${missing}" - run database_migration.sql. Syncing everything else.`);
+        this.missingColumns.add(missing);
+        delete data[missing];
+      }
+
+      this.clearPending();
       this.lastSyncTime = new Date();
       console.log('✅ Data uploaded successfully');
       return { success: true };
 
     } catch (error) {
+      this.markPending();
       console.error('❌ Upload failed:', error);
       throw error;
     } finally {
@@ -169,6 +214,17 @@ class SyncService {
     const supabase = getSupabase();
     if (!supabase) {
       throw new Error('Supabase client not initialized');
+    }
+
+    // Push unsynced local edits first; if that fails, don't let the (stale)
+    // remote copy overwrite them.
+    if (this.hasPendingChanges()) {
+      try {
+        await this.uploadData(userId);
+      } catch {
+        console.warn('Skipping download: local changes not yet uploaded');
+        return { success: true, hasChanges: false, pending: true };
+      }
     }
 
     this.syncInProgress = true;
@@ -194,22 +250,9 @@ class SyncService {
         let hasChanges = false;
 
         // Update localStorage with remote data using helper
-        hasChanges = this.updateLocalStorageIfChanged('wardrobe_categories', data.wardrobe_categories) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('wardrobe_data', data.wardrobe_data) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('wardrobe_wishlist', data.wardrobe_wishlist) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('wardrobe_brand_urls', data.wardrobe_brand_urls) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('wardrobe_wishlist_urls', data.wardrobe_wishlist_urls) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('wardrobe_image_urls', data.wardrobe_image_urls) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('fitCards', data.fit_cards) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('groomingData', data.grooming_data) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('blueprintData', data.blueprint_data) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('dailyReflection', data.daily_reflection) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('weeklyTracker', data.weekly_tracker) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('weightData', data.weight_data) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('foodData', data.food_data) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('mediaData', data.media_data) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('todo_notes', data.todo_notes) || hasChanges;
-        hasChanges = this.updateLocalStorageIfChanged('networkData', data.network_data) || hasChanges;
+        for (const [column, key] of Object.entries(COLUMN_TO_STORAGE_KEY)) {
+          hasChanges = this.updateLocalStorageIfChanged(key, data[column]) || hasChanges;
+        }
 
         this.lastSyncTime = new Date();
         console.log('✅ Data downloaded successfully', hasChanges ? '(changes detected)' : '(no changes)');

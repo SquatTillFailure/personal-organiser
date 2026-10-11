@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS user_data (
   wardrobe_brand_urls JSONB,
   wardrobe_wishlist_urls JSONB,
   wardrobe_image_urls JSONB,
+  -- Wardrobe item notes, keyed by item
+  wardrobe_item_notes JSONB,
   -- Fit cards: saved outfit combinations (over, top, bottom, shoes, notes)
   fit_cards JSONB,
   grooming_data JSONB,
@@ -131,6 +133,15 @@ BEGIN
     ) THEN
         ALTER TABLE user_data ADD COLUMN fit_cards JSONB;
         RAISE NOTICE 'Added fit_cards column';
+    END IF;
+
+    -- Add wardrobe_item_notes column if missing
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'user_data' AND column_name = 'wardrobe_item_notes'
+    ) THEN
+        ALTER TABLE user_data ADD COLUMN wardrobe_item_notes JSONB;
+        RAISE NOTICE 'Added wardrobe_item_notes column';
     END IF;
 
     RAISE NOTICE 'Migration complete - all columns verified/added';
