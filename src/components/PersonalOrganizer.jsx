@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, Trash2, X, ShoppingCart, ExternalLink, Heart, Settings, GripVertical, Pencil } from 'lucide-react';
+import { Plus, Trash2, X, ShoppingCart, ExternalLink, Heart, Settings, GripVertical, Pencil, FileText } from 'lucide-react';
 import GroomingJournal from './GroomingJournal';
 import Todo from './Todo';
 import SyncSettings from './SyncSettings';
@@ -458,6 +458,43 @@ const PersonalOrganizer = () => {
     });
   };
 
+  const exportNotesTxt = () => {
+    const lines = [];
+    const used = new Set();
+    const hasNote = (key) => itemNotes[key] && itemNotes[key].trim();
+
+    categories.forEach((category) => {
+      const block = [];
+      columns.forEach((col) => {
+        (wardrobeData[category.id]?.[col] || []).forEach((item, idx) => {
+          const key = `${category.id}-${col}-${idx}`;
+          if (!item || !item.trim() || !hasNote(key)) return;
+          used.add(key);
+          block.push(`[${columnNames[col]}] ${item}`, ...itemNotes[key].trim().split('\n').map((l) => `  ${l}`), '');
+        });
+      });
+      if (block.length) lines.push(`=== ${category.name} ===`, '', ...block);
+    });
+
+    const unmatched = Object.keys(itemNotes).filter((key) => hasNote(key) && !used.has(key));
+    if (unmatched.length) {
+      lines.push('=== Unmatched notes (item moved or deleted) ===', '');
+      unmatched.forEach((key) => {
+        const [catId, col, idx] = key.split('-');
+        const catName = categories.find((c) => c.id === parseInt(catId))?.name || `Deleted category ${catId}`;
+        lines.push(`[${catName} / ${columnNames[col] || col} / position ${parseInt(idx) + 1}]`, ...itemNotes[key].trim().split('\n').map((l) => `  ${l}`), '');
+      });
+    }
+
+    const text = lines.length ? `WARDROBE ITEM NOTES\n\n${lines.join('\n')}` : 'WARDROBE ITEM NOTES\n\nNo notes found.';
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `wardrobe-notes-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const getWishlistItems = () => {
     const items = [];
     Array.from(wishlist).forEach(key => {
@@ -559,6 +596,14 @@ const PersonalOrganizer = () => {
               >
                 <Plus size={18} />
                 <span>Add Category</span>
+              </button>
+              <button
+                onClick={exportNotesTxt}
+                className="px-4 sm:px-6 py-2 sm:py-3 bg-white text-slate-700 text-sm rounded-xl border border-slate-200 hover:bg-slate-50 transition-all duration-200 flex items-center justify-center gap-2 shadow-sm hover:shadow-md font-medium whitespace-nowrap"
+                title="Download all item notes as a .txt file"
+              >
+                <FileText size={18} />
+                <span>Export Notes</span>
               </button>
             </div>
 
